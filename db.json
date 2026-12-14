@@ -1,0 +1,21 @@
+{
+  "customers": [],
+  "payments": [],
+  "pendingPayments": [],
+  "packages": [
+    {"id":"pkg1","name":"Starter","speed":"20 Mbps","price":1500,"description":"Basic home internet"},
+    {"id":"pkg2","name":"Standard","speed":"30 Mbps","price":2000,"description":"Standard home plan"},
+    {"id":"pkg3","name":"Family","speed":"40 Mbps","price":2500,"description":"Family internet plan"},
+    {"id":"pkg4","name":"Pro","speed":"50 Mbps","price":3000,"description":"Higher speed plan"},
+    {"id":"pkg5","name":"Premium","speed":"60 Mbps","price":3500,"description":"Premium plan"},
+    {"id":"pkg6","name":"Ultra","speed":"70 Mbps","price":4000,"description":"Ultra plan"},
+    {"id":"pkg7","name":"Business","speed":"80 Mbps","price":5000,"description":"Business plan"},
+    {"id":"pkg8","name":"Enterprise","speed":"100 Mbps","price":6500,"description":"Enterprise plan"}
+  ],
+  "issues": [],
+  "fiber": [],
+  "networks": [],
+  "staff": [],
+  "deletedCustomers": {},
+  "business": {"name":"Riderz ISP","phone":"","address":""}
+}

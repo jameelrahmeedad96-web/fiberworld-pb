@@ -1,0 +1,13 @@
+{
+  "name": "riderz-isp",
+  "version": "1.0.0",
+  "description": "Riderz Network Broadband ISP Management System",
+  "main": "server.js",
+  "scripts": {
+    "start": "json-server --watch db.json --port 3000",
+    "dev": "json-server --watch db.json --port 3000"
+  },
+  "dependencies": {
+    "json-server": "^0.17.4"
+  }
+}
