@@ -45,6 +45,7 @@
         button {
             cursor: pointer
         }
+
         .hidden {
             display: none !important
         }
@@ -1053,7 +1054,7 @@
                     onclick="guestLogin()">Continue as Guest</button>
                 <button class="btn submit-btn full">Sign In</button>
             </form>
-            <div class="divider"><span class="divider-text">Local workspace — cloud server not connected</span></div>
+            <div class="divider"><span class="divider-text">Shared server login — use the same account on every device</span></div>
         </div>
     </div>
 
@@ -1077,7 +1078,7 @@
                 <button data-page="reports">▥ Reports</button>
                 <button data-page="settings">⚙ Settings & Backup</button>
             </nav>
-            <div class="side-foot">● LOCAL DEMO WORKSPACE<br>Records are saved in this browser.</div>
+            <div class="side-foot">● SHARED SERVER DATABASE<br>Authorized devices share customer and payment records.</div>
         </aside>
         <div class="backdrop" id="backdrop"></div>
 
@@ -1090,7 +1091,7 @@
                     </div>
                 </div>
                 <div class="top-right">
-                    <span class="badge green">LOCAL MODE</span>
+                    <span class="badge green">SHARED SERVER</span>
                     <div class="user-chip"><span class="avatar">AD</span><span>Administrator</span></div>
                     <button class="btn small" id="lockBtn">🔒 Lock</button>
                 </div>
@@ -1103,7 +1104,7 @@
                             <div class="eyebrow">RIDERZ ISP / CRM</div>
                             <h1>CRM Dashboard</h1>
                             <p class="subtitle">Live overview — customers, collections, packages and network status
-                                (local data).</p>
+                                (shared server data).</p>
                         </div>
                     </div>
                     <div class="stats" id="crmStats"></div>
@@ -1240,15 +1241,15 @@
                     <div class="stats">
                         <div class="stat">
                             <div class="stat-top">Total Customers <span class="stat-icon">♙</span></div><strong
-                                id="totalStat">0</strong><small>All saved customer records</small>
+                                id="totalStat">0</strong><small>All server-saved customer records</small>
                         </div>
                         <div class="stat">
                             <div class="stat-top">Online Customers <span class="stat-icon">◉</span></div><strong
-                                id="onlineStat">0</strong><small>Manually recorded online status</small>
+                                id="onlineStat">0</strong><small>Server-saved connection status</small>
                         </div>
                         <div class="stat">
                             <div class="stat-top">Offline Customers <span class="stat-icon">◌</span></div><strong
-                                id="offlineStat">0</strong><small>Manually recorded offline status</small>
+                                id="offlineStat">0</strong><small>Server-saved connection status</small>
                         </div>
                         <div class="stat">
                             <div class="stat-top">Monthly Revenue <span class="stat-icon">₨</span></div><strong
@@ -1258,7 +1259,7 @@
                     <div class="two-col">
                         <div class="panel">
                             <div class="panel-head">
-                                <h2>Customer Overview</h2><span class="badge blue">Live local records</span>
+                                <h2>Customer Overview</h2><span class="badge blue">Shared server records</span>
                             </div>
                             <div class="quick-grid">
                                 <div class="quick"><b id="activeStat">0</b><small>Active accounts</small></div>
@@ -1757,7 +1758,7 @@
                         <div class="form-grid">
                             <div class="field"><label>Guest Username</label><input id="guestUsername" value="guest">
                             </div>
-                            <div class="field"><label>New Guest Password</label><input id="guestPassword"
+                            <div class="field"><label>Guest password (server .env)</label><input id="guestPassword"
                                     type="password" minlength="8" placeholder="Leave blank to keep current"></div>
                             <div class="field"><label>Confirm Guest Password</label><input id="guestPasswordConfirm"
                                     type="password" minlength="8" placeholder="Confirm new password"></div>
@@ -2135,7 +2136,7 @@
             </div>
             <div class="panel-head">
                 <h2 style="font-size:13px">Total collected: <span class="badge blue" id="payHistTotal"
-                        style="font-size:12px">0</span></h2><span class="badge blue">Saved in browser</span>
+                        style="font-size:12px">0</span></h2><span class="badge blue">Saved on server</span>
             </div>
             <div class="table-wrap">
                 <table>
@@ -2226,7 +2227,57 @@ if (!openDB()) {
         };
 }
         db.customers ||= []; db.payments ||= []; db.pendingPayments ||= []; db.packages ||= []; db.issues ||= []; db.fiber ||= []; db.networks ||= []; db.staff ||= []; db.deletedCustomers ||= {};
-        function save() { localStorage.setItem(KEY, JSON.stringify(db)); renderAll() }
+        let serverReady = false;
+        let saveQueue = Promise.resolve();
+        let localDirty = false;
+        async function apiRequest(path, options = {}) {
+            const response = await fetch(path, { credentials: "same-origin", ...options,
+                headers: { "Content-Type": "application/json", ...(options.headers || {}) } });
+            const payload = await response.json().catch(() => ({}));
+            if (!response.ok) throw new Error(payload.error || ("Server error " + response.status));
+            return payload;
+        }
+        function persistServerDB() {
+            if (!serverReady) return Promise.resolve(false);
+            const snapshot = JSON.stringify(db);
+            localDirty = true;
+            saveQueue = saveQueue.then(async () => {
+                try {
+                    await apiRequest("/api/db", { method: "PUT", body: snapshot });
+                    localDirty = false;
+                    updateSyncInfo();
+                    return true;
+                } catch (error) {
+                    console.error("Server save failed:", error);
+                    updateSyncInfo();
+                    toast("Saved on this device; server sync failed: " + error.message);
+                    return false;
+                }
+            });
+            return saveQueue;
+        }
+        async function loadServerDB() {
+            const result = await apiRequest("/api/db");
+            if (result.data && typeof result.data === "object") {
+                db = result.data;
+                db.customers ||= []; db.payments ||= []; db.pendingPayments ||= [];
+                db.packages ||= []; db.issues ||= []; db.fiber ||= []; db.networks ||= [];
+                db.staff ||= []; db.deletedCustomers ||= {};
+            } else {
+                // First device can seed the shared server with its existing browser records.
+                await apiRequest("/api/db", { method: "PUT", body: JSON.stringify(db) });
+            }
+            localStorage.setItem(KEY, JSON.stringify(db));
+            localDirty = false;
+            serverReady = true;
+            renderAll();
+            updateSyncInfo();
+        }
+        function save() {
+            localStorage.setItem(KEY, JSON.stringify(db));
+            renderAll();
+            persistServerDB();
+        }
         function toast(msg) { $("toast").textContent = msg; $("toast").classList.remove("hidden"); setTimeout(() => $("toast").classList.add("hidden"), 2600) }
         function openModal(id) { $(id).classList.add("show") }
         function closeModal(id) { $(id).classList.remove("show") }
@@ -2246,28 +2297,56 @@ if (!openDB()) {
         document.querySelectorAll(".nav button").forEach(b => b.addEventListener("click", () => showPage(b.dataset.page)));
         $("menuBtn").onclick = () => setSidebar(!$("sidebar").classList.contains("open"));
         $("backdrop").onclick = () => setSidebar(false);
-        $("lockBtn").onclick = () => { sessionStorage.removeItem("riderz_unlocked"); sessionStorage.removeItem("riderz_role"); $("app").classList.add("hidden"); $("loginScreen").classList.remove("hidden"); $("loginPass").value = "" };
+        $("lockBtn").onclick = async () => {
+            try { await apiRequest("/api/logout", { method: "POST", body: "{}" }); } catch (e) {}
+            serverReady = false;
+            sessionStorage.removeItem("riderz_unlocked");
+            sessionStorage.removeItem("riderz_role");
+            sessionStorage.removeItem("riderz_login_user");
+            $("app").classList.add("hidden"); $("loginScreen").classList.remove("hidden"); $("loginPass").value = "";
+        };
         $("loginForm").addEventListener("submit", async e => {
             e.preventDefault();
-            let user = localStorage.getItem("riderz_username") || DEMO_USERNAME;
             const u = $("loginUser").value.trim();
-            const isAdmin = u === user && await checkPw(localStorage.getItem("riderz_password"), $("loginPass").value);
-            const guestUser = localStorage.getItem("riderz_guest_username") || "guest";
-            const guestStored = localStorage.getItem("riderz_guest_password");
-            const isGuest = u === guestUser && (guestStored ? await checkPw(guestStored, $("loginPass").value) : $("loginPass").value === "guest123");
-            if (isAdmin || isGuest) {
-                sessionStorage.setItem("riderz_unlocked", "1"); sessionStorage.setItem("riderz_role", isAdmin ? "admin" : "guest");
-                sessionStorage.setItem("riderz_login_user", u);
-                $("loginScreen").classList.add("hidden"); $("app").classList.remove("hidden");
-                $("loginError").textContent = ""; document.querySelector(".user-chip span:last-child").textContent = isAdmin ? "Administrator" : "Guest"; renderAll();
-            } else $("loginError").textContent = "Incorrect username or password.";
+            const password = $("loginPass").value;
+            $("loginError").textContent = "";
+            try {
+                const result = await apiRequest("/api/login", {
+                    method: "POST",
+                    body: JSON.stringify({ username: u, password })
+                });
+                sessionStorage.setItem("riderz_unlocked", "1");
+                sessionStorage.setItem("riderz_role", result.role);
+                sessionStorage.setItem("riderz_login_user", result.username);
+                await loadServerDB();
+                $("loginScreen").classList.add("hidden");
+                $("app").classList.remove("hidden");
+                document.querySelector(".user-chip span:last-child").textContent =
+                    result.role === "admin" ? "Administrator" : "Guest";
+                renderAll();
+                $("loginPass").value = "";
+            } catch (error) {
+                $("loginError").textContent = error.message || "Login failed. Check your connection and credentials.";
+            }
         });
         function togglePassword() {
             let p = $("loginPass"), eye = $("eyeIcon");
             if (p.type === "password") { p.type = "text"; eye.innerHTML = '<path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-10-7-10-7a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 7 10 7a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"></path><line x1="1" y1="1" x2="23" y2="23"></line>' }
             else { p.type = "password"; eye.innerHTML = '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7z"></path><circle cx="12" cy="12" r="3"></circle>' }
         }
-        if (sessionStorage.getItem("riderz_unlocked") === "1") { $("loginScreen").classList.add("hidden"); $("app").classList.remove("hidden"); document.querySelector(".user-chip span:last-child").textContent = sessionStorage.getItem("riderz_role") === "guest" ? "Guest" : "Administrator" }
+        if (sessionStorage.getItem("riderz_unlocked") === "1") {
+            apiRequest("/api/me").then(async me => {
+                sessionStorage.setItem("riderz_role", me.role);
+                sessionStorage.setItem("riderz_login_user", me.username);
+                await loadServerDB();
+                $("loginScreen").classList.add("hidden"); $("app").classList.remove("hidden");
+                document.querySelector(".user-chip span:last-child").textContent = me.role === "guest" ? "Guest" : "Administrator";
+                renderAll();
+            }).catch(() => {
+                sessionStorage.clear();
+                $("loginScreen").classList.remove("hidden"); $("app").classList.add("hidden");
+            });
+        }
         $("customerSearch").addEventListener("input", renderCustomers);
         $("customerStatusFilter").addEventListener("change", renderCustomers);
         $("networkSearch").addEventListener("input", renderNetwork);
@@ -2438,22 +2517,14 @@ if (!openDB()) {
             $("staffRows").innerHTML = db.staff.map(s => `<tr><td><b>${esc(s.name)}</b></td><td>${esc(s.role)}</td><td>${esc(s.phone)}</td><td>${statusBadge(s.status)}</td><td><button class="btn small danger" onclick="deleteStaff('${s.id}')">Delete</button></td></tr>`).join("") || '<tr><td colspan="5" class="empty">No staff records.</td></tr>';
         }
         function openPassword() { if (sessionStorage.getItem("riderz_role") === "guest") { toast("Only the administrator can change login details"); return } $("passwordForm").reset(); openModal("passwordModal") }
-        $("passwordForm").addEventListener("submit", async e => {
+        $("passwordForm").addEventListener("submit", e => {
             e.preventDefault();
-            if (sessionStorage.getItem("riderz_role") === "guest") { toast("Guest accounts cannot change login details"); return }
-            if (!(await checkPw(localStorage.getItem("riderz_password"), $("oldPassword").value))) { toast("Current password is incorrect"); return }
-            if ($("newPassword").value.length < 8) { toast("New password must be at least 8 characters"); return }
-            if ($("newPassword").value !== $("confirmPassword").value) { toast("New passwords do not match"); return }
-            const nextUser = $("newUsername").value.trim();
-            if (nextUser && nextUser.toLowerCase() === "guest") { toast("That username is reserved for guest access"); return }
-            localStorage.setItem("riderz_password", await hashPw($("newPassword").value));
-            if (nextUser) localStorage.setItem("riderz_username", nextUser);
-            closeModal("passwordModal"); toast("Username & password updated. Please sign in again.");
-            sessionStorage.removeItem("riderz_unlocked"); sessionStorage.removeItem("riderz_role");
-            $("app").classList.add("hidden"); $("loginScreen").classList.remove("hidden");
-            $("loginUser").value = nextUser || localStorage.getItem("riderz_username") || DEMO_USERNAME; $("loginPass").value = "";
+            toast("Server login credentials are managed in the server .env file. See the setup guide.");
         });
-        async function saveGuestSettings() { if (!needAdmin()) return; let username = $("guestUsername").value.trim(), pw = $("guestPassword").value, confirmPw = $("guestPasswordConfirm").value; if (!username || username.toLowerCase() === (localStorage.getItem("riderz_username") || DEMO_USERNAME).toLowerCase()) { toast("Choose a guest username different from the administrator"); return } if (pw && pw.length < 8) { toast("Guest password must be at least 8 characters"); return } if (pw !== confirmPw) { toast("Guest passwords do not match"); return } localStorage.setItem("riderz_guest_username", username); if (pw) localStorage.setItem("riderz_guest_password", await hashPw(pw)); toast("Guest login account saved") }
+        function saveGuestSettings() {
+            if (!needAdmin()) return;
+            toast("Guest login credentials are managed in the server .env file. See the setup guide.");
+        }
         $("themeBtn").onclick = () => { document.body.classList.toggle("dark"); localStorage.setItem("riderz_dark", document.body.classList.contains("dark") ? "1" : "0") };
         if (localStorage.getItem("riderz_dark") === "1") document.body.classList.add("dark");
         function saveBusiness() {
@@ -2595,32 +2666,58 @@ if (!openDB()) {
         }
 
         function guestLogin() {
-            $("loginUser").value = localStorage.getItem("riderz_guest_username") || "guest";
+            $("loginUser").value = "guest";
             $("loginPass").value = ""; $("loginPass").focus(); toast("Enter the guest password to continue");
         }
-        function syncNow() {
-            if (!needAdmin()) return;
-            db.payments.forEach(p => { p.cloudSync = true; p.syncedAt = p.syncedAt || new Date().toISOString() });
-            localStorage.setItem("riderz_last_sync", new Date().toISOString());
-            save(); toast("Local records saved. Cloud storage is not configured.");
+        async function syncNow() {
+            if (!serverReady) { toast("Sign in to the server before syncing."); return; }
+            try {
+                const saved = await persistServerDB();
+                if (!saved) throw new Error("Could not save local changes to the server.");
+                await loadServerDB();
+                toast("Shared server database is up to date.");
+            } catch (error) { toast("Server sync failed: " + error.message); }
         }
         function updateSyncInfo() {
-            let last = localStorage.getItem("riderz_last_sync"), n = db.payments.filter(p => p.cloudSync).length;
-            $("syncInfo").textContent = last ? ("Last local save: " + new Date(last).toLocaleString() + " · " + n + " payment records saved in this browser.") : (n + " payment records saved in this browser. Configure a backend for online access.");
+            const badge = $("syncBadge");
+            if (badge) {
+                badge.textContent = serverReady ? "Server connected" : "Not connected";
+                badge.className = "badge " + (serverReady ? "green" : "orange");
+            }
+            const info = $("syncInfo");
+            if (info) info.textContent = serverReady
+                ? "Customer and payment records are stored in the shared server database. Other signed-in devices can access the same records."
+                : "Sign in while connected to the server to load shared customer and payment records.";
         }
+        // Refresh shared data when returning to this tab, unless this device has unsaved changes.
+        document.addEventListener("visibilitychange", async () => {
+            if (document.visibilityState === "visible" && serverReady && !localDirty) {
+                try { await loadServerDB(); } catch (e) { console.warn("Background refresh failed", e); }
+            }
+        });
+        window.addEventListener("focus", async () => {
+            if (serverReady && !localDirty) {
+                try { await loadServerDB(); } catch (e) { console.warn("Focus refresh failed", e); }
+            }
+        });
+        setInterval(async () => {
+            if (serverReady && !localDirty && document.visibilityState === "visible") {
+                try { await loadServerDB(); } catch (e) { console.warn("Periodic server refresh failed", e); }
+            }
+        }, 15000);
         function showPaymentHistory(id) {
             let c = db.customers.find(x => x.id === id); if (!c) return;
             let rows = db.payments.filter(p => p.customerId === id);
             $("payHistTitle").textContent = "Payment History — " + c.name + " (" + (c.code || c.id) + ")";
             $("payHistTotal").textContent = money(rows.reduce((s, p) => s + (+p.amount || 0), 0));
-            $("payHistRows").innerHTML = rows.length ? rows.map(p => `<tr><td>${esc(p.date)}</td><td><b>${money(p.amount)}</b></td><td>${esc(p.method)}</td><td>${esc(p.month || "—")}</td><td>${esc(p.ref || "—")}</td><td>${esc(p.enteredBy || "Legacy record")}</td><td>${esc(p.enteredRole || "—")}</td><td>${p.cloudSync ? '<span class="badge green">Online ✓</span>' : '<span class="badge gray">Local</span>'}</td></tr>`).join("") : '<tr><td colspan="8" class="empty">No payments recorded for this customer.</td></tr>';
+            $("payHistRows").innerHTML = rows.length ? rows.map(p => `<tr><td>${esc(p.date)}</td><td><b>${money(p.amount)}</b></td><td>${esc(p.method)}</td><td>${esc(p.month || "—")}</td><td>${esc(p.ref || "—")}</td><td>${esc(p.enteredBy || "Legacy record")}</td><td>${esc(p.enteredRole || "—")}</td><td>${p.cloudSync ? '<span class="badge green">Online ✓</span>' : '<span class="badge gray">Server</span>'}</td></tr>`).join("") : '<tr><td colspan="8" class="empty">No payments recorded for this customer.</td></tr>';
             openModal("payHistModal");
         }
 
         $("cPackage").addEventListener("change", () => { let p = db.packages.find(x => x.id === $("cPackage").value); if (p) $("cFee").value = p.price });
         document.addEventListener("keydown", e => { if (e.key === "Escape") { document.querySelectorAll(".modal.show").forEach(m => m.classList.remove("show")); setSidebar(false) } });
         document.querySelectorAll(".modal").forEach(m => m.addEventListener("mousedown", e => { if (e.target === m) m.classList.remove("show") }));
-        (function autoExpire() { let t = today(), ch = false; db.customers.forEach(c => { if (c.status === "Active" && c.expiry && c.expiry < t) { c.status = "Expired"; ch = true } }); if (ch) localStorage.setItem(KEY, JSON.stringify(db)) })();
+        (function autoExpire() { let t = today(), ch = false; db.customers.forEach(c => { if (c.status === "Active" && c.expiry && c.expiry < t) { c.status = "Expired"; ch = true } }); if (ch) save() })();
         renderAll(); updateSyncInfo();
     </script>
 </body>
